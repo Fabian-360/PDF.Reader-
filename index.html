@@ -43,6 +43,13 @@ button:disabled{opacity:.45;cursor:default}
 .opts{display:flex;flex-wrap:wrap;gap:8px 20px;margin:14px 2px 0;font-size:15px;color:var(--mute)}
 .opts label{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
 .opts input{width:20px;height:20px;accent-color:var(--blue)}
+.seg{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.seg span{margin-right:4px}
+.seg label{min-height:44px}
+.seg input{position:absolute;opacity:0;width:1px;height:1px}
+.seg b{font-weight:500;display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink)}
+.seg input:checked+b{background:var(--blue);border-color:var(--blue);color:#fff}
+.seg input:focus-visible+b{outline:3px solid var(--blue);outline-offset:2px}
 </style>
 <div class="drop" id="drop">
 <svg width="56" height="64" viewBox="0 0 56 64" aria-hidden="true"><path d="M6 2h30l16 16v42a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="var(--bg)" stroke="var(--line)" stroke-width="2"/><path d="M36 2v16h16" fill="none" stroke="var(--line)" stroke-width="2"/><rect x="12" y="28" width="30" height="4" rx="2" fill="var(--blue)"/><rect x="12" y="37" width="24" height="4" rx="2" fill="var(--mute)" opacity=".5"/><rect x="12" y="46" width="28" height="4" rx="2" fill="var(--mute)" opacity=".5"/></svg>
@@ -54,8 +61,11 @@ button:disabled{opacity:.45;cursor:default}
 <label><input type="checkbox" id="optHyph"> Silbentrennung am Zeilenende zusammenfügen</label>
 <label><input type="checkbox" id="optDia" checked> Diagramme als Bild (statt Zahlen- und Buchstabensalat)</label>
 <label><input type="checkbox" id="optTab"> Tabellen-Modus (Zellen einer Zeile nebeneinander)</label>
-<label><input type="checkbox" id="optImg" checked> Bilder anzeigen</label>
-<label><input type="checkbox" id="optRep" checked> Logos &amp; wiederkehrende Bilder ausblenden</label>
+<div class="seg" role="radiogroup" aria-label="Bilder"><span>Bilder:</span>
+<label><input type="radio" name="imgMode" value="none"><b>Keine</b></label>
+<label><input type="radio" name="imgMode" value="clean" checked><b>Ohne Logos</b></label>
+<label><input type="radio" name="imgMode" value="all"><b>Alle</b></label>
+</div>
 </div>
 
 <style>
@@ -98,7 +108,8 @@ button:disabled{opacity:.45;cursor:default}
 <li><b>Nur Text kopieren</b> – kopiert den reinen Text ohne Bilder.</li>
 <li><b>Text + Bilder kopieren</b> – kopiert den Text mit allen angezeigten Bildern, jeweils an der Stelle ihrer Seite.</li>
 <li>Nur bestimmte Bilder mitnehmen? Tippe auf den Kreis <span class="dot" aria-hidden="true"></span> oben rechts am Bild. Sobald ein Bild markiert ist, kommen nur die markierten mit.</li>
-<li><b>Diagramme</b> mit vielen Zahlen oder Buchstaben (z. B. Netze, Grafen) kommen als Bild mit, ihre Beschriftungen fallen aus dem Text. Fehlt dir dadurch Text, nimm das Häkchen „Diagramme als Bild“ heraus.</li>
+<li><b>Bilder: Keine / Ohne Logos / Alle</b> – „Ohne Logos“ blendet Bilder aus, die auf mehreren Folien gleich vorkommen (z. B. das Uni-Logo).</li>
+<li><b>Diagramme</b> (z. B. Balken- und Kreisdiagramme, Netze, Grafen) kommen als Bild mit, ihre Beschriftungen fallen aus dem Text. Fehlt dir dadurch Text, nimm das Häkchen „Diagramme als Bild“ heraus.</li>
 <li><b>Tabellen</b> kommen sonst Zelle für Zelle untereinander. Mit dem <b>Tabellen-Modus</b> stehen die Zellen einer Zeile nebeneinander, getrennt durch „|“. Bei zweispaltigen Texten den Modus besser auslassen.</li>
 <li>Bild antippen öffnet es groß. Einfügen klappt z. B. in Word, Pages oder Notizen.</li>
 </ul>
@@ -163,6 +174,50 @@ function findDiagrams(content,PW,PH){
     return [Math.max(0,Math.min(...g.map(p=>p.x))-pad),Math.max(0,Math.min(...g.map(p=>p.y))-pad),Math.min(PW,Math.max(...g.map(p=>p.x))+pad),Math.min(PH,Math.max(...g.map(p=>p.y+p.h))+pad)];
   });
 }
+// Gezeichnete Grafiken (Balken, Linien, Flächen) finden: viele Formen dicht beieinander = Diagramm
+function vecRegions(ops,PW,PH){
+  const O=pdfjsLib.OPS,U=pdfjsLib.Util;
+  const paint=new Set([O.stroke,O.closeStroke,O.fill,O.eoFill,O.fillStroke,O.eoFillStroke,O.closeFillStroke,O.closeEOFillStroke].filter(v=>v!==undefined));
+  let ctm=[1,0,0,1,0,0];const st=[],bx=[];
+  for(let i=0;i<ops.fnArray.length;i++){
+    const fn=ops.fnArray[i],a=ops.argsArray[i];
+    if(fn===O.save)st.push(ctm);
+    else if(fn===O.restore)ctm=st.pop()||[1,0,0,1,0,0];
+    else if(fn===O.transform)ctm=U.transform(ctm,a);
+    else if(fn===O.paintFormXObjectBegin){st.push(ctm);if(a&&Array.isArray(a[0])&&a[0].length===6)ctm=U.transform(ctm,a[0]);}
+    else if(fn===O.paintFormXObjectEnd)ctm=st.pop()||[1,0,0,1,0,0];
+    else if(fn===O.constructPath&&a&&a[2]&&paint.has(ops.fnArray[i+1])){
+      const m=a[2],pts=[[m[0],m[1]],[m[2],m[1]],[m[0],m[3]],[m[2],m[3]]].map(([x,y])=>[ctm[0]*x+ctm[2]*y+ctm[4],ctm[1]*x+ctm[3]*y+ctm[5]]);
+      const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
+      const b=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys),1];
+      const w=b[2]-b[0],hh=b[3]-b[1];
+      if(!isFinite(w)||!isFinite(hh))continue;
+      if(w*hh>PW*PH*.6)continue;
+      if((w>PW*.8&&hh<PH*.03)||(hh>PH*.8&&w<PW*.03))continue;
+      bx.push(b);
+    }
+  }
+  return mergeBoxes(bx,Math.max(PW,PH)*.03).filter(b=>b[4]>=4&&b[2]-b[0]>=PW*.12&&b[3]-b[1]>=PH*.12&&(b[2]-b[0])*(b[3]-b[1])<PW*PH*.8);
+}
+function mergeBoxes(bx,g){
+  let a=bx.map(b=>b.slice()),ch=true;
+  while(ch){ch=false;
+    for(let i=0;i<a.length;i++)for(let j=a.length-1;j>i;j--){
+      const p=a[i],q=a[j];
+      if(p[0]-g<=q[2]&&q[0]-g<=p[2]&&p[1]-g<=q[3]&&q[1]-g<=p[3]){
+        a[i]=[Math.min(p[0],q[0]),Math.min(p[1],q[1]),Math.max(p[2],q[2]),Math.max(p[3],q[3]),(p[4]||1)+(q[4]||1)];a.splice(j,1);ch=true;
+      }
+    }
+  }
+  return a;
+}
+// Viel Fließtext im Bereich = eher Tabelle oder Textkasten als Diagramm
+function looksLikeText(content,r){
+  const its=content.items.filter(i=>'str' in i&&i.str.trim()).filter(i=>{const x=i.transform[4]+(i.width||0)/2,y=i.transform[5];return x>=r[0]&&x<=r[2]&&y>=r[1]&&y<=r[3];});
+  const chars=its.reduce((n,i)=>n+i.str.trim().length,0),longs=its.filter(i=>i.str.trim().length>30).length;
+  return chars>350||longs>=3;
+}
+
 function withoutRegions(content,regs){
   if(!regs.length)return content;
   const inR=i=>{const x=i.transform[4]+(i.width||0)/2,y=i.transform[5];return regs.some(r=>x>=r[0]&&x<=r[2]&&y>=r[1]&&y<=r[3]);};
@@ -249,6 +304,9 @@ async function pageFigs(page,hasText,regs){
 const lbl=i=>docs.length>1?`${docs[pg[i].d]}, Seite ${pg[i].n}`:`Seite ${pg[i].n}`;
 const newDoc=i=>docs.length>1&&(i===0||pg[i].d!==pg[i-1].d);
 
+const imgMode=()=>(document.querySelector('input[name=imgMode]:checked')||{}).value||'clean';
+const imgOn=()=>imgMode()!=='none',repOff=()=>imgMode()==='clean';
+
 function pick(){const dg=$('optDia').checked,tb=$('optTab').checked;raw=dg?(tb?txtT:txtF):(tb?txtT0:txtF0);}
 
 function textAll(){
@@ -268,7 +326,7 @@ function markRepeats(){
 }
 
 function render(){
-  const pages=$('optPages').checked,hyph=$('optHyph').checked,img=$('optImg').checked,hideRep=$('optRep').checked;
+  const pages=$('optPages').checked,hyph=$('optHyph').checked,img=imgOn(),hideRep=repOff();
   pick();markRepeats();
   const dg=$('optDia').checked;
   const shown=i=>(figs[i]||[]).filter(f=>!(hideRep&&f.rep)&&(dg||!f.dia));
@@ -288,7 +346,7 @@ function render(){
 }
 
 function visibleFigs(){
-  const img=$('optImg').checked,hideRep=$('optRep').checked;
+  const img=imgOn(),hideRep=repOff();
   const dg=$('optDia').checked;
   return figs.map(a=>img?(a||[]).filter(f=>!(hideRep&&f.rep)&&(dg||!f.dia)):[]);
 }
@@ -327,7 +385,13 @@ async function load(f){
       const page=await pdf.getPage(p);
       const tc=await page.getTextContent({includeMarkedContent:false});
       const v1=page.getViewport({scale:1}),vb=page.view;
-      let regs=[];try{regs=findDiagrams(tc,vb[2],vb[3]).map(r=>[r[0]+0,r[1],r[2],r[3]]);}catch(e){regs=[];}
+      let regs=[];
+      try{
+        const PW=vb[2]-vb[0],PH=vb[3]-vb[1];
+        const tr=findDiagrams(tc,vb[2],vb[3]);
+        let vr=[];try{vr=vecRegions(await page.getOperatorList(),vb[2],vb[3]).map(b=>{const p=Math.max(PW,PH)*.03;return [Math.max(vb[0],b[0]-p),Math.max(vb[1],b[1]-p),Math.min(vb[2],b[2]+p),Math.min(vb[3],b[3]+p)];}).filter(r=>!looksLikeText(tc,r));}catch(e){vr=[];}
+        regs=mergeBoxes([...tr,...vr].map(r=>[r[0],r[1],r[2],r[3],1]),0).map(r=>r.slice(0,4));
+      }catch(e){regs=[];}
       const tcD=withoutRegions(tc,regs);
       const t0=pageText(tc),t=pageText(tcD);
       let fg=[];
@@ -355,7 +419,8 @@ document.addEventListener('dragover',e=>e.preventDefault());
 document.addEventListener('drop',e=>e.preventDefault());
 try{const hv=localStorage.getItem('pdftext-help');if(hv==='zu')$('help').open=false;}catch(e){}
 $('help').addEventListener('toggle',()=>{try{localStorage.setItem('pdftext-help',$('help').open?'auf':'zu');}catch(e){}});
-['optPages','optHyph','optDia','optTab','optImg','optRep'].forEach(id=>$(id).addEventListener('change',render));
+['optPages','optHyph','optDia','optTab'].forEach(id=>$(id).addEventListener('change',render));
+document.querySelectorAll('input[name=imgMode]').forEach(r=>r.addEventListener('change',render));
 
 out.addEventListener('click',e=>{if(e.target.tagName==='IMG'){$('zimg').src=e.target.src;$('zoom').classList.add('on');}});
 $('zoom').addEventListener('click',()=>$('zoom').classList.remove('on'));
