@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PDF zu Text</title>
+<meta name="claude:search" content="Ein Werkzeug, das PDF-Dateien im Browser öffnet und den enthaltenen Text unverändert als reinen Text ausgibt. Man wählt eine PDF aus oder zieht sie hinein, sieht den Text Seite für Seite und kopiert ihn mit einem Klick. Schlichte Oberfläche wie ein Blatt Papier auf einem Schreibtisch. Auch bekannt als PDF-Textextraktor oder PDF-zu-TXT-Konverter.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: ruhig, sachlich, ein Werkzeug fürs Studium
+   IDEA: ein Blatt Papier auf dem Schreibtisch – PDF rein, reiner Text raus
+   PICTURE: das Textblatt selbst ist das Bild, darüber die Ablage für die Datei
+   COLOUR and TYPE: Tinte-Blau auf warmem Papier, Akzent Markergelb; Source Serif für Titel, Plex Sans für UI
+   LAYOUT: eine Spalte, Ablage oben, Ergebnisblatt darunter mit Werkzeugleiste */
+:root{color-scheme:light dark;--bg:light-dark(#eef0f4,#12151c);--paper:light-dark(#ffffff,#1b2029);--ink:light-dark(#17213a,#e6e9f0);--mute:light-dark(#5a6478,#9aa3b5);--line:light-dark(#d5d9e2,#2c3340);--blue:light-dark(#1f4fd1,#7ea0ff);--hi:light-dark(#ffe45c,#e2c53a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:900px;margin:0 auto;padding:clamp(24px,4vw,56px) max(4vw,16px) 64px}
+h1{font:600 clamp(32px,6vw,46px)/1.05 "Source Serif 4",Georgia,serif;margin:0 0 8px;text-wrap:balance}
+.sub{color:var(--mute);margin:0 0 24px;max-width:60ch}
+button,label.btn{font:500 16px "IBM Plex Sans",system-ui,sans-serif;min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:var(--paper);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+button:focus-visible,label.btn:focus-within,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+.primary{background:var(--blue);color:#fff;border-color:var(--blue)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>PDF zu Text</h1>
+<p class="sub">PDF auswählen, und der Text erscheint genau so, wie er in der Datei steht – ohne Umformulieren, ohne Kürzen. Alles läuft nur auf deinem Gerät, nichts wird hochgeladen.</p>
+
+<style>
+.drop{border:2px dashed var(--line);border-radius:16px;background:var(--paper);padding:28px 20px;display:flex;flex-wrap:wrap;align-items:center;gap:16px 20px;transition:border-color .2s,background .2s}
+.drop.over{border-color:var(--blue);background:color-mix(in srgb,var(--blue) 8%,var(--paper))}
+.drop svg{flex:none}
+.drop .t{flex:1 1 220px}
+.drop strong{display:block;font-size:17px}
+.drop span{color:var(--mute);font-size:14px}
+#file{position:absolute;opacity:0;width:1px;height:1px}
+.opts{display:flex;flex-wrap:wrap;gap:8px 20px;margin:14px 2px 0;font-size:15px;color:var(--mute)}
+.opts label{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
+.opts input{width:20px;height:20px;accent-color:var(--blue)}
+</style>
+<div class="drop" id="drop">
+<svg width="56" height="64" viewBox="0 0 56 64" aria-hidden="true"><path d="M6 2h30l16 16v42a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="var(--bg)" stroke="var(--line)" stroke-width="2"/><path d="M36 2v16h16" fill="none" stroke="var(--line)" stroke-width="2"/><rect x="12" y="28" width="30" height="4" rx="2" fill="var(--blue)"/><rect x="12" y="37" width="24" height="4" rx="2" fill="var(--mute)" opacity=".5"/><rect x="12" y="46" width="28" height="4" rx="2" fill="var(--mute)" opacity=".5"/></svg>
+<div class="t"><strong>PDF hier ablegen</strong><span>oder eine Datei auswählen – auch mehrere hintereinander</span></div>
+<label class="btn primary">Datei auswählen<input type="file" id="file" accept="application/pdf,.pdf"></label>
+</div>
+<div class="opts">
+<label><input type="checkbox" id="optPages" checked> Seitenmarken einfügen (— Seite 3 —)</label>
+<label><input type="checkbox" id="optHyph"> Silbentrennung am Zeilenende zusammenfügen</label>
+</div>
+
+<style>
+.sheet{margin-top:24px;background:var(--paper);border:1px solid var(--line);border-radius:16px;box-shadow:0 1px 0 var(--line),0 18px 40px -24px rgba(20,30,60,.35);overflow:hidden}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.bar .name{flex:1 1 200px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar .meta{color:var(--mute);font-size:14px;width:100%;order:3}
+.prog{height:4px;background:var(--line)}.prog i{display:block;height:100%;width:0;background:var(--blue);transition:width .2s}
+#out{display:block;width:100%;min-height:360px;height:60vh;border:0;resize:vertical;padding:20px;background:transparent;color:var(--ink);font:15px/1.6 ui-monospace,"SF Mono",Menlo,Consolas,monospace;white-space:pre-wrap;tab-size:4}
+#out:focus{outline:none}
+.empty{padding:48px 20px;text-align:center;color:var(--mute)}
+.note{margin:0;padding:12px 16px;background:color-mix(in srgb,var(--hi) 35%,var(--paper));border-top:1px solid var(--line);font-size:14px}
+.note:empty{display:none}
+.toast{font-size:14px;color:var(--blue);font-weight:500}
+</style>
+<section class="sheet" aria-label="Ergebnis">
+<div class="bar">
+<div class="name" id="name">Noch keine Datei</div>
+<button id="copy" disabled>Text kopieren</button>
+<button id="clear" disabled>Leeren</button>
+<span class="toast" id="toast" role="status"></span>
+<div class="meta" id="meta">Der Text erscheint hier und lässt sich auch direkt markieren.</div>
+</div>
+<div class="prog"><i id="bar"></i></div>
+<textarea id="out" readonly spellcheck="false" placeholder="Hier erscheint der Text aus deiner PDF." aria-label="Extrahierter Text"></textarea>
+<p class="note" id="note"></p>
+</section>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const out=$('out'),drop=$('drop'),file=$('file'),bar=$('bar'),note=$('note'),meta=$('meta'),nameEl=$('name'),toast=$('toast');
+let raw=[],busy=false;
+
+if(window.pdfjsLib){pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';}
+
+function pageText(content){
+  let s='',lastY=null;
+  for(const it of content.items){
+    if(!('str' in it))continue;
+    const y=it.transform?it.transform[5]:null;
+    if(lastY!==null&&y!==null&&Math.abs(y-lastY)>2&&s&&!s.endsWith('\n')&&!s.endsWith(' ')&&it.str&&!it.str.startsWith(' '))s+='\n';
+    s+=it.str;
+    if(it.hasEOL)s+='\n';
+    if(it.str||it.hasEOL)lastY=y;
+  }
+  return s.replace(/[ \t]+\n/g,'\n').replace(/\s+$/,'');
+}
+
+function render(){
+  const pages=$('optPages').checked,hyph=$('optHyph').checked;
+  let parts=raw.map((t,i)=>{
+    let x=t;
+    if(hyph)x=x.replace(/(\p{L})-\n(\p{Ll})/gu,'$1$2');
+    return pages?`— Seite ${i+1} —\n${x}`:x;
+  });
+  out.value=parts.join(pages?'\n\n':'\n\n');
+  const chars=out.value.length,words=(out.value.match(/\S+/g)||[]).length;
+  if(raw.length)meta.textContent=`${raw.length} Seite${raw.length>1?'n':''} · ${words.toLocaleString('de-DE')} Wörter · ${chars.toLocaleString('de-DE')} Zeichen`;
+  $('copy').disabled=$('clear').disabled=!raw.length;
+}
+
+async function load(f){
+  if(busy)return;
+  if(!f)return;
+  if(!/pdf$/i.test(f.type)&&!/\.pdf$/i.test(f.name)){note.textContent='Das ist keine PDF-Datei.';return;}
+  if(!window.pdfjsLib){note.textContent='Der PDF-Leser konnte nicht geladen werden. Bitte Internetverbindung prüfen und die Seite neu laden.';return;}
+  busy=true;raw=[];out.value='';note.textContent='';nameEl.textContent=f.name;meta.textContent='Wird gelesen …';bar.style.width='0';
+  try{
+    const data=new Uint8Array(await f.arrayBuffer());
+    const pdf=await pdfjsLib.getDocument({data}).promise;
+    const empty=[];
+    for(let p=1;p<=pdf.numPages;p++){
+      const page=await pdf.getPage(p);
+      const c=await page.getTextContent({includeMarkedContent:false});
+      const t=pageText(c);
+      raw.push(t);
+      if(!t.trim())empty.push(p);
+      bar.style.width=(p/pdf.numPages*100)+'%';
+      meta.textContent=`Seite ${p} von ${pdf.numPages} …`;
+      render();
+    }
+    if(empty.length===pdf.numPages)note.textContent='In dieser PDF steckt kein Text – sie besteht wohl nur aus eingescannten Bildern. Dafür bräuchte es Texterkennung (OCR), die den Text nicht mehr 1:1 wiedergibt.';
+    else if(empty.length)note.textContent=`Ohne Text: Seite ${empty.join(', ')} (vermutlich Bilder oder Scans).`;
+    render();
+  }catch(e){
+    meta.textContent='';
+    note.textContent=e&&e.name==='PasswordException'?'Diese PDF ist passwortgeschützt und lässt sich nicht lesen.':'Die Datei konnte nicht gelesen werden. Ist sie beschädigt?';
+  }finally{busy=false;file.value='';}
+}
+
+file.addEventListener('change',()=>load(file.files[0]));
+['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('over');}));
+['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over');}));
+drop.addEventListener('drop',e=>load(e.dataTransfer.files[0]));
+document.addEventListener('dragover',e=>e.preventDefault());
+document.addEventListener('drop',e=>e.preventDefault());
+$('optPages').addEventListener('change',render);
+$('optHyph').addEventListener('change',render);
+
+$('copy').addEventListener('click',async()=>{
+  try{await navigator.clipboard.writeText(out.value);toast.textContent='Kopiert';}
+  catch(e){out.focus();out.select();toast.textContent='Markiert – jetzt kopieren';}
+  setTimeout(()=>toast.textContent='',2200);
+});
+$('clear').addEventListener('click',()=>{raw=[];out.value='';note.textContent='';nameEl.textContent='Noch keine Datei';meta.textContent='Der Text erscheint hier und lässt sich auch direkt markieren.';bar.style.width='0';render();});
+}
+</script>
+</body>
+</html>
