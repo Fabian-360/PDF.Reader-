@@ -52,6 +52,7 @@ button:disabled{opacity:.45;cursor:default}
 <div class="opts">
 <label><input type="checkbox" id="optPages" checked> Seitenmarken einfügen (— Seite 3 —)</label>
 <label><input type="checkbox" id="optHyph"> Silbentrennung am Zeilenende zusammenfügen</label>
+<label><input type="checkbox" id="optTab"> Tabellen-Modus (Zellen einer Zeile nebeneinander)</label>
 <label><input type="checkbox" id="optImg" checked> Bilder anzeigen</label>
 <label><input type="checkbox" id="optRep" checked> Logos &amp; wiederkehrende Bilder ausblenden</label>
 </div>
@@ -95,6 +96,7 @@ button:disabled{opacity:.45;cursor:default}
 <li><b>Nur Text kopieren</b> – kopiert den reinen Text ohne Bilder.</li>
 <li><b>Text + Bilder kopieren</b> – kopiert den Text mit allen angezeigten Bildern, jeweils an der Stelle ihrer Seite.</li>
 <li>Nur bestimmte Bilder mitnehmen? Tippe auf den Kreis <span class="dot" aria-hidden="true"></span> oben rechts am Bild. Sobald ein Bild markiert ist, kommen nur die markierten mit.</li>
+<li><b>Tabellen</b> kommen sonst Zelle für Zelle untereinander. Mit dem <b>Tabellen-Modus</b> stehen die Zellen einer Zeile nebeneinander, getrennt durch „|“. Bei zweispaltigen Texten den Modus besser auslassen.</li>
 <li>Bild antippen öffnet es groß. Einfügen klappt z. B. in Word, Pages oder Notizen.</li>
 </ul>
 <div class="row"><button id="selAll" disabled>Alle Bilder markieren</button><button id="selNone" disabled>Markierung aufheben</button></div>
@@ -122,7 +124,8 @@ button:disabled{opacity:.45;cursor:default}
 const $=id=>document.getElementById(id);
 const out=$('out'),drop=$('drop'),file=$('file'),bar=$('bar'),note=$('note'),meta=$('meta'),nameEl=$('name'),toast=$('toast');
 const EMPTY='<p class="empty">Hier erscheinen Text und Bilder aus deiner PDF.</p>';
-let raw=[],figs=[],busy=false;
+let txtF=[],txtT=[],figs=[],busy=false;
+let raw=txtF;
 
 if(window.pdfjsLib){pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';}
 
@@ -139,6 +142,34 @@ function pageText(content){
     if(it.str||it.hasEOL)lastY=y;
   }
   return s.replace(/[ \t]+\n/g,'\n').replace(/\s+$/,'');
+}
+
+// Tabellen-Modus: Textstücke nach Position zu Zeilen ordnen, Spalten mit " | " trennen
+function pageRows(content){
+  const it=content.items.filter(i=>'str' in i&&i.str.trim()).map(i=>({s:i.str,x:i.transform[4],y:i.transform[5],w:i.width||0,h:Math.abs(i.height||i.transform[3])||10}));
+  it.sort((a,b)=>b.y-a.y||a.x-b.x);
+  const rows=[];
+  for(const i of it){
+    const r=rows.find(r=>Math.abs(r.y-i.y)<Math.max(2,Math.min(r.h,i.h)*.5));
+    if(r){r.items.push(i);r.h=Math.max(r.h,i.h);}else rows.push({y:i.y,h:i.h,items:[i]});
+  }
+  rows.sort((a,b)=>b.y-a.y);
+  let out='',prev=null;
+  for(const r of rows){
+    r.items.sort((a,b)=>a.x-b.x);
+    let line='',end=null;
+    for(const i of r.items){
+      if(end!==null){
+        const gap=i.x-end;
+        if(gap>Math.max(i.h*1.2,8))line+=' | ';
+        else if(gap>i.h*.12&&!line.endsWith(' ')&&!i.s.startsWith(' '))line+=' ';
+      }
+      line+=i.s;end=i.x+i.w;
+    }
+    if(prev&&prev.y-r.y>prev.h*2.2)out+='\n';
+    out+=line.replace(/\s+$/,'')+'\n';prev=r;
+  }
+  return out.replace(/\s+$/,'');
 }
 
 // Findet, wo Bilder auf der Seite liegen, und schneidet sie aus der gerenderten Seite aus
@@ -184,7 +215,10 @@ async function pageFigs(page){
   return res;
 }
 
+function pick(){raw=$('optTab').checked?txtT:txtF;}
+
 function textAll(){
+  pick();
   const pages=$('optPages').checked,hyph=$('optHyph').checked;
   return raw.map((t,i)=>{
     let x=hyph?t.replace(/(\p{L})-\n(\p{Ll})/gu,'$1$2'):t;
@@ -200,7 +234,7 @@ function markRepeats(){
 
 function render(){
   const pages=$('optPages').checked,hyph=$('optHyph').checked,img=$('optImg').checked,hideRep=$('optRep').checked;
-  markRepeats();
+  pick();markRepeats();
   const shown=i=>(figs[i]||[]).filter(f=>!(hideRep&&f.rep));
   if(!raw.length){out.innerHTML=EMPTY;}
   else out.innerHTML=raw.map((t,i)=>{
@@ -231,15 +265,16 @@ async function load(f){
   if(busy||!f)return;
   if(!/pdf$/i.test(f.type)&&!/\.pdf$/i.test(f.name)){note.textContent='Das ist keine PDF-Datei.';return;}
   if(!window.pdfjsLib){note.textContent='Der PDF-Leser konnte nicht geladen werden. Bitte Internetverbindung prüfen und die Seite neu laden.';return;}
-  busy=true;raw=[];figs=[];out.innerHTML='';note.textContent='';nameEl.textContent=f.name;meta.textContent='Wird gelesen …';bar.style.width='0';
+  busy=true;txtF=[];txtT=[];figs=[];pick();out.innerHTML='';note.textContent='';nameEl.textContent=f.name;meta.textContent='Wird gelesen …';bar.style.width='0';
   try{
     const data=new Uint8Array(await f.arrayBuffer());
     const pdf=await pdfjsLib.getDocument({data}).promise;
     const empty=[];
     for(let p=1;p<=pdf.numPages;p++){
       const page=await pdf.getPage(p);
-      const t=pageText(await page.getTextContent({includeMarkedContent:false}));
-      raw.push(t);
+      const tc=await page.getTextContent({includeMarkedContent:false});
+      const t=pageText(tc);
+      txtF.push(t);txtT.push(pageRows(tc));
       let fg=[];
       try{fg=await pageFigs(page,!!t.trim());}catch(e){fg=[];}
       figs.push(fg);
@@ -266,7 +301,7 @@ document.addEventListener('dragover',e=>e.preventDefault());
 document.addEventListener('drop',e=>e.preventDefault());
 try{const hv=localStorage.getItem('pdftext-help');if(hv==='zu')$('help').open=false;}catch(e){}
 $('help').addEventListener('toggle',()=>{try{localStorage.setItem('pdftext-help',$('help').open?'auf':'zu');}catch(e){}});
-['optPages','optHyph','optImg','optRep'].forEach(id=>$(id).addEventListener('change',render));
+['optPages','optHyph','optTab','optImg','optRep'].forEach(id=>$(id).addEventListener('change',render));
 
 out.addEventListener('click',e=>{if(e.target.tagName==='IMG'){$('zimg').src=e.target.src;$('zoom').classList.add('on');}});
 $('zoom').addEventListener('click',()=>$('zoom').classList.remove('on'));
@@ -300,7 +335,7 @@ $('copyT').addEventListener('click',async()=>{
 
 $('copyI').addEventListener('click',async()=>{
   const pages=$('optPages').checked,hyph=$('optHyph').checked,v=visibleFigs();
-  const anySel=v.flat().some(f=>f.sel);
+  pick();const anySel=v.flat().some(f=>f.sel);
   let html='',txt='',n=0;
   raw.forEach((t,i)=>{
     const x=hyph?t.replace(/(\p{L})-\n(\p{Ll})/gu,'$1$2'):t;
@@ -317,7 +352,7 @@ $('copyI').addEventListener('click',async()=>{
     say(msg);
   }catch(e){say(fallbackCopy(html,txt)?msg:'Kopieren nicht möglich – bitte Text und Bilder selbst markieren');}
 });
-$('clear').addEventListener('click',()=>{raw=[];figs=[];note.textContent='';nameEl.textContent='Noch keine Datei';meta.textContent='Der Text erscheint hier und lässt sich auch direkt markieren.';bar.style.width='0';render();});
+$('clear').addEventListener('click',()=>{txtF=[];txtT=[];figs=[];pick();note.textContent='';nameEl.textContent='Noch keine Datei';meta.textContent='Der Text erscheint hier und lässt sich auch direkt markieren.';bar.style.width='0';render();});
 }
 </script>
 </body>
