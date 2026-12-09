@@ -59,6 +59,7 @@ button:disabled{opacity:.45;cursor:default}
 <div class="opts">
 <label><input type="checkbox" id="optPages" checked> Seitenmarken einfügen (— Seite 3 —)</label>
 <label><input type="checkbox" id="optHyph"> Silbentrennung am Zeilenende zusammenfügen</label>
+<label><input type="checkbox" id="optFoot" checked> Kopf- und Fußzeilen entfernen (Prof, Uni, Datum, Seitenzahl)</label>
 <label><input type="checkbox" id="optDia" checked> Diagramme als Bild (statt Zahlen- und Buchstabensalat)</label>
 <label><input type="checkbox" id="optTab"> Tabellen-Modus (Zellen einer Zeile nebeneinander)</label>
 <div class="seg" role="radiogroup" aria-label="Bilder"><span>Bilder:</span>
@@ -109,8 +110,10 @@ button:disabled{opacity:.45;cursor:default}
 <li><b>Text + Bilder kopieren</b> – kopiert den Text mit allen angezeigten Bildern, jeweils an der Stelle ihrer Seite.</li>
 <li>Nur bestimmte Bilder mitnehmen? Tippe auf den Kreis <span class="dot" aria-hidden="true"></span> oben rechts am Bild. Sobald ein Bild markiert ist, kommen nur die markierten mit.</li>
 <li><b>Bilder: Keine / Ohne Logos / Alle</b> – „Ohne Logos“ blendet Bilder aus, die auf mehreren Folien gleich vorkommen (z. B. das Uni-Logo).</li>
-<li><b>Diagramme</b> (z. B. Balken- und Kreisdiagramme, Netze, Grafen) kommen als Bild mit, ihre Beschriftungen fallen aus dem Text. Fehlt dir dadurch Text, nimm das Häkchen „Diagramme als Bild“ heraus.</li>
+<li><b>Kopf- und Fußzeilen</b>, die auf vielen Folien gleich sind (Name des Profs, Uni, Datum, Seitenzahl), werden gestrichen. Folientitel stehen immer oben.</li>
+<li><b>Diagramme und Schaubilder</b> (z. B. Balken- und Kreisdiagramme, Kästen mit Pfeilen, Netze) kommen als Bild mit, ihre Beschriftungen fallen aus dem Text. Fehlt dir dadurch Text, nimm das Häkchen „Diagramme als Bild“ heraus.</li>
 <li><b>Tabellen</b> kommen sonst Zelle für Zelle untereinander. Mit dem <b>Tabellen-Modus</b> stehen die Zellen einer Zeile nebeneinander, getrennt durch „|“. Bei zweispaltigen Texten den Modus besser auslassen.</li>
+<li><b>Bilder teilen</b> öffnet das Teilen-Menü: Bilder direkt an die Claude-App schicken oder in Fotos sichern. Der Text in Schaubildern ist dort lesbar.</li>
 <li>Bild antippen öffnet es groß. Einfügen klappt z. B. in Word, Pages oder Notizen.</li>
 </ul>
 <div class="row"><button id="selAll" disabled>Alle Bilder markieren</button><button id="selNone" disabled>Markierung aufheben</button></div>
@@ -120,6 +123,7 @@ button:disabled{opacity:.45;cursor:default}
 <div class="name" id="name">Noch keine Datei</div>
 <button id="copyT" disabled>Nur Text kopieren</button>
 <button id="copyI" class="primary" disabled>Text + Bilder kopieren</button>
+<button id="shareI" disabled>Bilder teilen</button>
 <button id="clear" disabled>Leeren</button>
 <span class="toast" id="toast" role="status"></span>
 <div class="meta" id="meta">Der Text erscheint hier und lässt sich auch direkt markieren.</div>
@@ -145,18 +149,41 @@ if(window.pdfjsLib){pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudf
 
 const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-function pageText(content){
-  let s='',lastY=null;
+// Text in Zeilen mit Position (y) zerlegen; Blöcke, die oben auf der Seite stehen, aber spät im Text kommen (Folientitel), nach vorne holen
+function pageText(content,vb){
+  const blocks=[];let blk=null,line='',ly=null,lastY=null;
+  const endLine=eol=>{const t=line.replace(/[ \t]+$/,'');if(blk&&(t||(eol&&blk.lines.length&&blk.lines[blk.lines.length-1].t)))blk.lines.push({t,y:ly!==null?ly:(lastY||0)});line='';ly=null;};
+  const newBlock=y=>{endLine();if(blk&&blk.lines.some(l=>l.t.trim()))blocks.push(blk);blk=y===null?null:{lines:[],top:y};};
   for(const it of content.items){
     if(!('str' in it))continue;
-    const y=it.transform?it.transform[5]:null;
-    if(lastY!==null&&y!==null&&Math.abs(y-lastY)>2&&s&&!s.endsWith('\n')&&!s.endsWith(' ')&&it.str&&!it.str.startsWith(' '))s+='\n';
-    s+=it.str;
-    if(it.hasEOL)s+='\n';
-    if(it.str||it.hasEOL)lastY=y;
+    const y=it.transform?it.transform[5]:null,h=Math.abs(it.height||(it.transform&&it.transform[3])||10)||10;
+    if(it.str&&y!==null){
+      if(blk===null)newBlock(y);
+      else if(lastY!==null&&(y-lastY>h*.6||lastY-y>h*2.6))newBlock(y);
+      else if(lastY!==null&&Math.abs(y-lastY)>2&&line&&!line.endsWith(' ')&&!it.str.startsWith(' '))endLine();
+      if(ly===null)ly=y;
+      blk.top=Math.max(blk.top,y);
+    }
+    if(blk===null)continue;
+    line+=it.str;
+    if(it.hasEOL)endLine(true);
+    if(it.str&&y!==null)lastY=y;
   }
-  return s.replace(/[ \t]+\n/g,'\n').replace(/\s+$/,'');
+  newBlock(null);
+  const band=vb[1]+(vb[3]-vb[1])*.75;let low=false;const front=[],rest=[];
+  for(const b of blocks){if(b.top>band&&low)front.push(b);else{rest.push(b);if(b.top<=band)low=true;}}
+  front.sort((a,b)=>b.top-a.top);
+  const out=[];
+  [...front,...rest].forEach((b,k)=>{if(k)out.push({t:'',y:b.top});out.push(...b.lines);});
+  return tagLines(out,vb);
 }
+// Zeilen im oberen/unteren Rand markieren (mögliche Kopf-/Fußzeilen)
+function tagLines(ls,vb){
+  const H=vb[3]-vb[1];
+  ls.forEach(l=>{l.b=l.y>vb[1]+H*.88||l.y<vb[1]+H*.12;});
+  return ls;
+}
+const joinT=ls=>ls.map(l=>l.t).join('\n').replace(/\n{3,}/g,'\n\n').replace(/^\s*\n/,'').replace(/\s+$/,'');
 
 // Diagramm-Erkennung: viele kurze Beschriftungen (Zahlen, einzelne Buchstaben) dicht beieinander = Diagramm
 function findDiagrams(content,PW,PH){
@@ -177,6 +204,7 @@ function findDiagrams(content,PW,PH){
 // Gezeichnete Grafiken (Balken, Linien, Flächen) finden: viele Formen dicht beieinander = Diagramm
 function vecRegions(ops,PW,PH){
   const O=pdfjsLib.OPS,U=pdfjsLib.Util;
+  const imgs=new Set([O.paintImageXObject,O.paintInlineImageXObject,O.paintJpegXObject,O.paintImageMaskXObject].filter(v=>v!==undefined));
   const paint=new Set([O.stroke,O.closeStroke,O.fill,O.eoFill,O.fillStroke,O.eoFillStroke,O.closeFillStroke,O.closeEOFillStroke].filter(v=>v!==undefined));
   let ctm=[1,0,0,1,0,0];const st=[],bx=[];
   for(let i=0;i<ops.fnArray.length;i++){
@@ -186,8 +214,8 @@ function vecRegions(ops,PW,PH){
     else if(fn===O.transform)ctm=U.transform(ctm,a);
     else if(fn===O.paintFormXObjectBegin){st.push(ctm);if(a&&Array.isArray(a[0])&&a[0].length===6)ctm=U.transform(ctm,a[0]);}
     else if(fn===O.paintFormXObjectEnd)ctm=st.pop()||[1,0,0,1,0,0];
-    else if(fn===O.constructPath&&a&&a[2]&&paint.has(ops.fnArray[i+1])){
-      const m=a[2],pts=[[m[0],m[1]],[m[2],m[1]],[m[0],m[3]],[m[2],m[3]]].map(([x,y])=>[ctm[0]*x+ctm[2]*y+ctm[4],ctm[1]*x+ctm[3]*y+ctm[5]]);
+    else if(imgs.has(fn)||(fn===O.constructPath&&a&&a[2]&&paint.has(ops.fnArray[i+1]))){
+      const m=fn===O.constructPath?a[2]:[0,0,1,1],pts=[[m[0],m[1]],[m[2],m[1]],[m[0],m[3]],[m[2],m[3]]].map(([x,y])=>[ctm[0]*x+ctm[2]*y+ctm[4],ctm[1]*x+ctm[3]*y+ctm[5]]);
       const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
       const b=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys),1];
       const w=b[2]-b[0],hh=b[3]-b[1];
@@ -197,7 +225,7 @@ function vecRegions(ops,PW,PH){
       bx.push(b);
     }
   }
-  return mergeBoxes(bx,Math.max(PW,PH)*.03).filter(b=>b[4]>=4&&b[2]-b[0]>=PW*.12&&b[3]-b[1]>=PH*.12&&(b[2]-b[0])*(b[3]-b[1])<PW*PH*.8);
+  return mergeBoxes(bx,Math.max(PW,PH)*.03).filter(b=>b[4]>=3&&b[2]-b[0]>=PW*.12&&b[3]-b[1]>=PH*.12&&(b[2]-b[0])*(b[3]-b[1])<PW*PH*.8);
 }
 function mergeBoxes(bx,g){
   let a=bx.map(b=>b.slice()),ch=true;
@@ -225,7 +253,7 @@ function withoutRegions(content,regs){
 }
 
 // Tabellen-Modus: Textstücke nach Position zu Zeilen ordnen, Spalten mit " | " trennen
-function pageRows(content){
+function pageRows(content,vb){
   const it=content.items.filter(i=>'str' in i&&i.str.trim()).map(i=>({s:i.str,x:i.transform[4],y:i.transform[5],w:i.width||0,h:Math.abs(i.height||i.transform[3])||10}));
   it.sort((a,b)=>b.y-a.y||a.x-b.x);
   const rows=[];
@@ -234,7 +262,7 @@ function pageRows(content){
     if(r){r.items.push(i);r.h=Math.max(r.h,i.h);}else rows.push({y:i.y,h:i.h,items:[i]});
   }
   rows.sort((a,b)=>b.y-a.y);
-  let out='',prev=null;
+  const out=[];let prev=null;
   for(const r of rows){
     r.items.sort((a,b)=>a.x-b.x);
     let line='',end=null;
@@ -246,10 +274,10 @@ function pageRows(content){
       }
       line+=i.s;end=i.x+i.w;
     }
-    if(prev&&prev.y-r.y>prev.h*2.2)out+='\n';
-    out+=line.replace(/\s+$/,'')+'\n';prev=r;
+    if(prev&&prev.y-r.y>prev.h*2.2)out.push({t:'',y:r.y});
+    out.push({t:line.replace(/\s+$/,''),y:r.y});prev=r;
   }
-  return out.replace(/\s+$/,'');
+  return tagLines(out,vb);
 }
 
 // Findet, wo Bilder auf der Seite liegen, und schneidet sie aus der gerenderten Seite aus
@@ -307,7 +335,32 @@ const newDoc=i=>docs.length>1&&(i===0||pg[i].d!==pg[i-1].d);
 const imgMode=()=>(document.querySelector('input[name=imgMode]:checked')||{}).value||'clean';
 const imgOn=()=>imgMode()!=='none',repOff=()=>imgMode()==='clean';
 
-function pick(){const dg=$('optDia').checked,tb=$('optTab').checked;raw=dg?(tb?txtT:txtF):(tb?txtT0:txtF0);}
+const norm=s=>s.trim().toLowerCase().replace(/\d+/g,'#').replace(/\s+/g,' ');
+// Kopf-/Fußzeilen: gleiche Randzeile auf vielen Seiten derselben PDF
+function repeatedLines(src){
+  const by={};
+  src.forEach((ls,i)=>{const d=pg[i].d;(by[d]=by[d]||[]).push(new Set(ls.filter(l=>l.b&&l.t.trim()).map(l=>norm(l.t))));});
+  const res={};
+  for(const d in by){
+    const pages=by[d],cnt={};res[d]=new Set();
+    if(pages.length<3)continue;
+    pages.forEach(s=>s.forEach(k=>cnt[k]=(cnt[k]||0)+1));
+    const min=Math.max(3,Math.ceil(pages.length*.4));
+    for(const k in cnt)if(cnt[k]>=min)res[d].add(k);
+  }
+  return res;
+}
+let nFoot=0;
+function pick(){
+  const dg=$('optDia').checked,tb=$('optTab').checked,ft=$('optFoot').checked;
+  const src=dg?(tb?txtT:txtF):(tb?txtT0:txtF0);
+  const rp=ft?repeatedLines(src):{};nFoot=0;
+  raw=src.map((ls,i)=>{
+    const s=rp[pg[i].d];
+    const L=s&&s.size?ls.filter(l=>{const x=l.b&&s.has(norm(l.t));if(x)nFoot++;return !x;}):ls;
+    return joinT(L);
+  });
+}
 
 function textAll(){
   pick();
@@ -340,7 +393,7 @@ function render(){
     return `${head}<div class="pg">${pages?`<h3>Seite ${pg[i].n}</h3>`:''}${x?`<pre>${esc(x)}</pre>`:''}${f}</div>`;
   }).join('');
   const txt=textAll(),words=(txt.match(/\S+/g)||[]).length,nImg=figs.reduce((n,a,i)=>n+shown(i).length,0),nRep=figs.reduce((n,a)=>n+a.filter(f=>f.rep).length,0);
-  if(raw.length)meta.textContent=`${docs.length>1?docs.length+' PDFs · ':''}${raw.length} Seite${raw.length>1?'n':''} · ${words.toLocaleString('de-DE')} Wörter · ${txt.length.toLocaleString('de-DE')} Zeichen · ${nImg} Bild${nImg===1?'':'er'}${hideRep&&nRep?` (${nRep} wiederkehrende ausgeblendet)`:''}`;
+  if(raw.length)meta.textContent=`${docs.length>1?docs.length+' PDFs · ':''}${raw.length} Seite${raw.length>1?'n':''} · ${words.toLocaleString('de-DE')} Wörter · ${txt.length.toLocaleString('de-DE')} Zeichen · ${nImg} Bild${nImg===1?'':'er'}${hideRep&&nRep?` (${nRep} wiederkehrende ausgeblendet)`:''}${nFoot?` · ${nFoot} Fußzeilen entfernt`:''}`;
   $('copyT').disabled=$('clear').disabled=!raw.length;
   updCopy();
 }
@@ -354,6 +407,7 @@ function updCopy(){
   const v=visibleFigs(),all=v.flat(),n=all.filter(f=>f.sel).length,b=$('copyI');
   b.disabled=!raw.length||!all.length;
   b.textContent=n?`Text + ${n} markierte${n===1?'s Bild':' Bilder'} kopieren`:'Text + alle Bilder kopieren';
+  const s=$('shareI');s.disabled=!all.length;s.textContent=n?`${n} Bild${n===1?'':'er'} teilen`:'Alle Bilder teilen';
   $('selAll').disabled=!all.length||n===all.length;$('selNone').disabled=!n;
 }
 
@@ -393,11 +447,11 @@ async function load(f){
         regs=mergeBoxes([...tr,...vr].map(r=>[r[0],r[1],r[2],r[3],1]),0).map(r=>r.slice(0,4));
       }catch(e){regs=[];}
       const tcD=withoutRegions(tc,regs);
-      const t0=pageText(tc),t=pageText(tcD);
+      const t0=pageText(tc,vb),t=pageText(tcD,vb);
       let fg=[];
-      try{fg=await pageFigs(page,!!t0.trim(),regs);}catch(e){fg=[];}
-      txtF0.push(t0);txtT0.push(pageRows(tc));txtF.push(t);txtT.push(pageRows(tcD));figs.push(fg);pg.push({d,n:p});
-      if(!t0.trim())empty.push(p);
+      try{fg=await pageFigs(page,!!joinT(t0).trim(),regs);}catch(e){fg=[];}
+      txtF0.push(t0);txtT0.push(pageRows(tc,vb));txtF.push(t);txtT.push(pageRows(tcD,vb));figs.push(fg);pg.push({d,n:p});
+      if(!joinT(t0).trim())empty.push(p);
       bar.style.width=(p/pdf.numPages*100)+'%';
       render();
       meta.textContent=`${f.name}: Seite ${p} von ${pdf.numPages} …`;
@@ -419,7 +473,7 @@ document.addEventListener('dragover',e=>e.preventDefault());
 document.addEventListener('drop',e=>e.preventDefault());
 try{const hv=localStorage.getItem('pdftext-help');if(hv==='zu')$('help').open=false;}catch(e){}
 $('help').addEventListener('toggle',()=>{try{localStorage.setItem('pdftext-help',$('help').open?'auf':'zu');}catch(e){}});
-['optPages','optHyph','optDia','optTab'].forEach(id=>$(id).addEventListener('change',render));
+['optPages','optHyph','optFoot','optDia','optTab'].forEach(id=>$(id).addEventListener('change',render));
 document.querySelectorAll('input[name=imgMode]').forEach(r=>r.addEventListener('change',render));
 
 out.addEventListener('click',e=>{if(e.target.tagName==='IMG'){$('zimg').src=e.target.src;$('zoom').classList.add('on');}});
@@ -445,6 +499,29 @@ function fallbackCopy(html,txt){
   let ok=false;try{ok=document.execCommand('copy');}catch(_){}
   s.removeAllRanges();d.remove();return ok;
 }
+
+$('shareI').addEventListener('click',async()=>{
+  const v=visibleFigs(),items=[];
+  v.forEach((a,i)=>a.forEach((f,j)=>items.push({f,i,j})));
+  const anySel=items.some(x=>x.f.sel);
+  const pickd=items.filter(x=>!anySel||x.f.sel);
+  if(!pickd.length)return;
+  const files=pickd.map(({f,i,j})=>{
+    const b=atob(f.u.split(',')[1]),arr=new Uint8Array(b.length);for(let k=0;k<b.length;k++)arr[k]=b.charCodeAt(k);
+    const base=(docs.length>1?docs[pg[i].d].replace(/\.pdf$/i,'')+' ':'')+`Seite ${pg[i].n} ${f.dia?'Diagramm':'Bild'} ${j+1}`;
+    return new File([arr],base.replace(/[^\p{L}\d _.-]/gu,'')+'.jpg',{type:'image/jpeg'});
+  });
+  try{
+    if(navigator.canShare&&navigator.canShare({files})){await navigator.share({files});return;}
+    throw new Error('noshare');
+  }catch(e){
+    if(e&&e.name==='AbortError')return;
+    try{
+      files.forEach((fl,k)=>setTimeout(()=>{const a=document.createElement('a');a.href=URL.createObjectURL(fl);a.download=fl.name;document.body.appendChild(a);a.click();a.remove();},k*300));
+      say(`${files.length} Bild${files.length===1?'':'er'} werden gespeichert`);
+    }catch(_){say('Teilen geht hier nicht – Bild lange drücken und „In Fotos sichern“ wählen');}
+  }
+});
 
 $('copyT').addEventListener('click',async()=>{
   const txt=textAll();
