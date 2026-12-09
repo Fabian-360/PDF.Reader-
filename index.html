@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PDF zu Text</title>
-<meta name="claude:search" content="Ein Werkzeug, das PDF-Dateien im Browser öffnet und den enthaltenen Text unverändert als reinen Text ausgibt. Man wählt eine PDF aus oder zieht sie hinein, sieht den Text Seite für Seite und kopiert ihn mit einem Klick. Schlichte Oberfläche wie ein Blatt Papier auf einem Schreibtisch. Auch bekannt als PDF-Textextraktor oder PDF-zu-TXT-Konverter.">
+<meta name="claude:search" content="Ein Werkzeug, das PDF-Dateien im Browser öffnet, den enthaltenen Text unverändert als reinen Text ausgibt und die Bilder jeder Seite darunter zeigt. Man wählt eine PDF aus oder zieht sie hinein, sieht den Text Seite für Seite und kopiert ihn mit einem Klick. Schlichte Oberfläche wie ein Blatt Papier auf einem Schreibtisch. Auch bekannt als PDF-Textextraktor oder PDF-zu-TXT-Konverter.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -52,6 +52,8 @@ button:disabled{opacity:.45;cursor:default}
 <div class="opts">
 <label><input type="checkbox" id="optPages" checked> Seitenmarken einfügen (— Seite 3 —)</label>
 <label><input type="checkbox" id="optHyph"> Silbentrennung am Zeilenende zusammenfügen</label>
+<label><input type="checkbox" id="optImg" checked> Bilder anzeigen</label>
+<label><input type="checkbox" id="optRep" checked> Logos &amp; wiederkehrende Bilder ausblenden</label>
 </div>
 
 <style>
@@ -60,25 +62,57 @@ button:disabled{opacity:.45;cursor:default}
 .bar .name{flex:1 1 200px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bar .meta{color:var(--mute);font-size:14px;width:100%;order:3}
 .prog{height:4px;background:var(--line)}.prog i{display:block;height:100%;width:0;background:var(--blue);transition:width .2s}
-#out{display:block;width:100%;min-height:360px;height:60vh;border:0;resize:vertical;padding:20px;background:transparent;color:var(--ink);font:15px/1.6 ui-monospace,"SF Mono",Menlo,Consolas,monospace;white-space:pre-wrap;tab-size:4}
-#out:focus{outline:none}
+#out{min-height:300px;padding:6px 20px 20px}
+.pg{padding:14px 0;border-bottom:1px dashed var(--line)}.pg:last-child{border-bottom:0}
+.pg h3{margin:0 0 8px;font:500 13px "IBM Plex Sans",sans-serif;color:var(--mute)}
+.pg pre{margin:0;font:15px/1.6 ui-monospace,"SF Mono",Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.figs{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:12px;margin-top:14px}
+.figs figure{position:relative;margin:0;background:var(--bg);border:2px solid var(--line);border-radius:10px;padding:8px}
+.figs figure.sel{border-color:var(--blue);background:color-mix(in srgb,var(--blue) 10%,var(--bg))}
+.pick{position:absolute;top:2px;right:2px;width:48px;height:48px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.pick input{position:absolute;opacity:0;width:1px;height:1px}
+.pick i{width:30px;height:30px;border-radius:50%;border:2.5px solid #fff;background:rgba(15,20,35,.45);box-shadow:0 1px 4px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center}
+.pick input:checked+i{background:var(--blue);border-color:#fff}
+.pick input:checked+i::after{content:"";width:8px;height:14px;border:solid #fff;border-width:0 3px 3px 0;transform:translateY(-2px) rotate(45deg)}
+.pick input:focus-visible+i{outline:3px solid var(--blue);outline-offset:2px}
+.figs img{display:block;width:100%;height:auto;border-radius:6px;background:#fff;cursor:zoom-in}
+.figs figcaption{font-size:13px;color:var(--mute);margin-top:6px}
+.zoom{position:fixed;inset:0;background:rgba(10,14,22,.88);display:none;align-items:center;justify-content:center;padding:16px;z-index:9}
+.zoom.on{display:flex}.zoom img{max-width:100%;max-height:100%;background:#fff;border-radius:8px}
 .empty{padding:48px 20px;text-align:center;color:var(--mute)}
 .note{margin:0;padding:12px 16px;background:color-mix(in srgb,var(--hi) 35%,var(--paper));border-top:1px solid var(--line);font-size:14px}
 .note:empty{display:none}
 .toast{font-size:14px;color:var(--blue);font-weight:500}
+.help{margin:16px 0 0;background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:4px 16px}
+.help summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
+.help ul{margin:0 0 12px;padding-left:20px;font-size:15px}.help li{margin:4px 0}
+.help .row{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.help .dot{display:inline-block;width:16px;height:16px;border-radius:50%;background:var(--blue);vertical-align:-3px;box-shadow:0 0 0 2px #fff,0 0 0 3px var(--line)}
 </style>
+<details class="help" id="help" open>
+<summary>So funktioniert das Kopieren</summary>
+<ul>
+<li><b>Nur Text kopieren</b> – kopiert den reinen Text ohne Bilder.</li>
+<li><b>Text + Bilder kopieren</b> – kopiert den Text mit allen angezeigten Bildern, jeweils an der Stelle ihrer Seite.</li>
+<li>Nur bestimmte Bilder mitnehmen? Tippe auf den Kreis <span class="dot" aria-hidden="true"></span> oben rechts am Bild. Sobald ein Bild markiert ist, kommen nur die markierten mit.</li>
+<li>Bild antippen öffnet es groß. Einfügen klappt z. B. in Word, Pages oder Notizen.</li>
+</ul>
+<div class="row"><button id="selAll" disabled>Alle Bilder markieren</button><button id="selNone" disabled>Markierung aufheben</button></div>
+</details>
 <section class="sheet" aria-label="Ergebnis">
 <div class="bar">
 <div class="name" id="name">Noch keine Datei</div>
-<button id="copy" disabled>Text kopieren</button>
+<button id="copyT" disabled>Nur Text kopieren</button>
+<button id="copyI" class="primary" disabled>Text + Bilder kopieren</button>
 <button id="clear" disabled>Leeren</button>
 <span class="toast" id="toast" role="status"></span>
 <div class="meta" id="meta">Der Text erscheint hier und lässt sich auch direkt markieren.</div>
 </div>
 <div class="prog"><i id="bar"></i></div>
-<textarea id="out" readonly spellcheck="false" placeholder="Hier erscheint der Text aus deiner PDF." aria-label="Extrahierter Text"></textarea>
+<div id="out" aria-label="Extrahierter Text"><p class="empty">Hier erscheinen Text und Bilder aus deiner PDF.</p></div>
 <p class="note" id="note"></p>
 </section>
+<div class="zoom" id="zoom" role="dialog" aria-label="Bild groß"><img id="zimg" alt=""></div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -87,9 +121,12 @@ button:disabled{opacity:.45;cursor:default}
 {
 const $=id=>document.getElementById(id);
 const out=$('out'),drop=$('drop'),file=$('file'),bar=$('bar'),note=$('note'),meta=$('meta'),nameEl=$('name'),toast=$('toast');
-let raw=[],busy=false;
+const EMPTY='<p class="empty">Hier erscheinen Text und Bilder aus deiner PDF.</p>';
+let raw=[],figs=[],busy=false;
 
 if(window.pdfjsLib){pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';}
+
+const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 function pageText(content){
   let s='',lastY=null;
@@ -104,40 +141,115 @@ function pageText(content){
   return s.replace(/[ \t]+\n/g,'\n').replace(/\s+$/,'');
 }
 
-function render(){
-  const pages=$('optPages').checked,hyph=$('optHyph').checked;
-  let parts=raw.map((t,i)=>{
-    let x=t;
-    if(hyph)x=x.replace(/(\p{L})-\n(\p{Ll})/gu,'$1$2');
-    return pages?`— Seite ${i+1} —\n${x}`:x;
+// Findet, wo Bilder auf der Seite liegen, und schneidet sie aus der gerenderten Seite aus
+async function pageFigs(page){
+  const O=pdfjsLib.OPS,U=pdfjsLib.Util;
+  const ops=await page.getOperatorList();
+  const vp=page.getViewport({scale:2});
+  const W=Math.floor(vp.width),H=Math.floor(vp.height);
+  const imgOps=new Set([O.paintImageXObject,O.paintInlineImageXObject,O.paintJpegXObject].filter(v=>v!==undefined));
+  let ctm=[1,0,0,1,0,0];const stack=[],rects=[],seen=new Set();
+  for(let i=0;i<ops.fnArray.length;i++){
+    const fn=ops.fnArray[i],a=ops.argsArray[i];
+    if(fn===O.save)stack.push(ctm);
+    else if(fn===O.restore)ctm=stack.pop()||[1,0,0,1,0,0];
+    else if(fn===O.transform)ctm=U.transform(ctm,a);
+    else if(fn===O.paintFormXObjectBegin){stack.push(ctm);if(a&&Array.isArray(a[0])&&a[0].length===6)ctm=U.transform(ctm,a[0]);}
+    else if(fn===O.paintFormXObjectEnd)ctm=stack.pop()||[1,0,0,1,0,0];
+    else if(imgOps.has(fn)){
+      const pts=[[0,0],[1,0],[0,1],[1,1]].map(([x,y])=>vp.convertToViewportPoint(ctm[0]*x+ctm[2]*y+ctm[4],ctm[1]*x+ctm[3]*y+ctm[5]));
+      const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
+      const x0=Math.max(0,Math.floor(Math.min(...xs))),y0=Math.max(0,Math.floor(Math.min(...ys)));
+      const x1=Math.min(W,Math.ceil(Math.max(...xs))),y1=Math.min(H,Math.ceil(Math.max(...ys)));
+      const k=[x0,y0,x1,y1].map(v=>Math.round(v/4)).join(',');
+      if(x1-x0>=60&&y1-y0>=60&&!seen.has(k)){seen.add(k);rects.push([x0,y0,x1-x0,y1-y0]);}
+    }
+  }
+  if(!rects.length)return [];
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+  await page.render({canvasContext:ctx,viewport:vp}).promise;
+  const hasText=arguments[1];
+  const res=rects.filter(([x,y,w,h])=>!(hasText&&w*h>W*H*.8)).map(([x,y,w,h])=>{
+    const c=document.createElement('canvas');c.width=w;c.height=h;
+    c.getContext('2d').drawImage(cv,x,y,w,h,0,0,w,h);
+    const s=document.createElement('canvas');s.width=s.height=8;
+    const sc=s.getContext('2d');sc.drawImage(c,0,0,8,8);
+    const d=sc.getImageData(0,0,8,8).data,g=[];
+    for(let p=0;p<64;p++)g.push(d[p*4]*.3+d[p*4+1]*.59+d[p*4+2]*.11);
+    const avg=g.reduce((a,b)=>a+b,0)/64;
+    return {u:c.toDataURL('image/jpeg',.88),w:Math.round(w/2),ht:Math.round(h/2),sel:false,r:[x/W,y/H,w/W,h/H],h:g.map(v=>v>avg?1:0)};
   });
-  out.value=parts.join(pages?'\n\n':'\n\n');
-  const chars=out.value.length,words=(out.value.match(/\S+/g)||[]).length;
-  if(raw.length)meta.textContent=`${raw.length} Seite${raw.length>1?'n':''} · ${words.toLocaleString('de-DE')} Wörter · ${chars.toLocaleString('de-DE')} Zeichen`;
-  $('copy').disabled=$('clear').disabled=!raw.length;
+  cv.width=cv.height=0;
+  return res;
+}
+
+function textAll(){
+  const pages=$('optPages').checked,hyph=$('optHyph').checked;
+  return raw.map((t,i)=>{
+    let x=hyph?t.replace(/(\p{L})-\n(\p{Ll})/gu,'$1$2'):t;
+    return pages?`— Seite ${i+1} —\n${x}`:x;
+  }).join('\n\n');
+}
+
+// Bild gilt als Logo/Vorlage, wenn ein fast gleiches Bild an fast gleicher Stelle auf einer anderen Seite vorkommt
+function markRepeats(){
+  const same=(a,b)=>a.r.every((v,i)=>Math.abs(v-b.r[i])<.02)&&a.h.reduce((n,v,i)=>n+(v!==b.h[i]),0)<=8;
+  figs.forEach((arr,i)=>arr.forEach(f=>{f.rep=figs.some((o,j)=>j!==i&&o.some(g=>same(f,g)));}));
+}
+
+function render(){
+  const pages=$('optPages').checked,hyph=$('optHyph').checked,img=$('optImg').checked,hideRep=$('optRep').checked;
+  markRepeats();
+  const shown=i=>(figs[i]||[]).filter(f=>!(hideRep&&f.rep));
+  if(!raw.length){out.innerHTML=EMPTY;}
+  else out.innerHTML=raw.map((t,i)=>{
+    const x=hyph?t.replace(/(\p{L})-\n(\p{Ll})/gu,'$1$2'):t;
+    const sf=shown(i);
+    const f=img&&sf.length?`<div class="figs">${sf.map((o,j)=>{const id=figs[i].indexOf(o);return `<figure class="${o.sel?'sel':''}"><img src="${o.u}" alt="Bild ${j+1} auf Seite ${i+1}" loading="lazy"><label class="pick" title="Zum Kopieren markieren"><input type="checkbox" data-p="${i}" data-k="${id}" ${o.sel?'checked':''} aria-label="Seite ${i+1}, Bild ${j+1} mitkopieren"><i></i></label><figcaption>Seite ${i+1} · Bild ${j+1}</figcaption></figure>`;}).join('')}</div>`:'';
+    if(!x&&!f)return '';
+    return `<div class="pg">${pages?`<h3>Seite ${i+1}</h3>`:''}${x?`<pre>${esc(x)}</pre>`:''}${f}</div>`;
+  }).join('');
+  const txt=textAll(),words=(txt.match(/\S+/g)||[]).length,nImg=figs.reduce((n,a,i)=>n+shown(i).length,0),nRep=figs.reduce((n,a)=>n+a.filter(f=>f.rep).length,0);
+  if(raw.length)meta.textContent=`${raw.length} Seite${raw.length>1?'n':''} · ${words.toLocaleString('de-DE')} Wörter · ${txt.length.toLocaleString('de-DE')} Zeichen · ${nImg} Bild${nImg===1?'':'er'}${hideRep&&nRep?` (${nRep} wiederkehrende ausgeblendet)`:''}`;
+  $('copyT').disabled=$('clear').disabled=!raw.length;
+  updCopy();
+}
+
+function visibleFigs(){
+  const img=$('optImg').checked,hideRep=$('optRep').checked;
+  return figs.map(a=>img?(a||[]).filter(f=>!(hideRep&&f.rep)):[]);
+}
+function updCopy(){
+  const v=visibleFigs(),all=v.flat(),n=all.filter(f=>f.sel).length,b=$('copyI');
+  b.disabled=!raw.length||!all.length;
+  b.textContent=n?`Text + ${n} markierte${n===1?'s Bild':' Bilder'} kopieren`:'Text + alle Bilder kopieren';
+  $('selAll').disabled=!all.length||n===all.length;$('selNone').disabled=!n;
 }
 
 async function load(f){
-  if(busy)return;
-  if(!f)return;
+  if(busy||!f)return;
   if(!/pdf$/i.test(f.type)&&!/\.pdf$/i.test(f.name)){note.textContent='Das ist keine PDF-Datei.';return;}
   if(!window.pdfjsLib){note.textContent='Der PDF-Leser konnte nicht geladen werden. Bitte Internetverbindung prüfen und die Seite neu laden.';return;}
-  busy=true;raw=[];out.value='';note.textContent='';nameEl.textContent=f.name;meta.textContent='Wird gelesen …';bar.style.width='0';
+  busy=true;raw=[];figs=[];out.innerHTML='';note.textContent='';nameEl.textContent=f.name;meta.textContent='Wird gelesen …';bar.style.width='0';
   try{
     const data=new Uint8Array(await f.arrayBuffer());
     const pdf=await pdfjsLib.getDocument({data}).promise;
     const empty=[];
     for(let p=1;p<=pdf.numPages;p++){
       const page=await pdf.getPage(p);
-      const c=await page.getTextContent({includeMarkedContent:false});
-      const t=pageText(c);
+      const t=pageText(await page.getTextContent({includeMarkedContent:false}));
       raw.push(t);
+      let fg=[];
+      try{fg=await pageFigs(page,!!t.trim());}catch(e){fg=[];}
+      figs.push(fg);
       if(!t.trim())empty.push(p);
       bar.style.width=(p/pdf.numPages*100)+'%';
-      meta.textContent=`Seite ${p} von ${pdf.numPages} …`;
       render();
+      meta.textContent=`Seite ${p} von ${pdf.numPages} …`;
+      page.cleanup();
     }
-    if(empty.length===pdf.numPages)note.textContent='In dieser PDF steckt kein Text – sie besteht wohl nur aus eingescannten Bildern. Dafür bräuchte es Texterkennung (OCR), die den Text nicht mehr 1:1 wiedergibt.';
+    if(empty.length===pdf.numPages)note.textContent='In dieser PDF steckt kein Text – sie besteht wohl nur aus eingescannten Bildern. Die Seiten werden oben als Bilder gezeigt; für Text bräuchte es Texterkennung (OCR), die den Text nicht mehr 1:1 wiedergibt.';
     else if(empty.length)note.textContent=`Ohne Text: Seite ${empty.join(', ')} (vermutlich Bilder oder Scans).`;
     render();
   }catch(e){
@@ -152,15 +264,60 @@ file.addEventListener('change',()=>load(file.files[0]));
 drop.addEventListener('drop',e=>load(e.dataTransfer.files[0]));
 document.addEventListener('dragover',e=>e.preventDefault());
 document.addEventListener('drop',e=>e.preventDefault());
-$('optPages').addEventListener('change',render);
-$('optHyph').addEventListener('change',render);
+try{const hv=localStorage.getItem('pdftext-help');if(hv==='zu')$('help').open=false;}catch(e){}
+$('help').addEventListener('toggle',()=>{try{localStorage.setItem('pdftext-help',$('help').open?'auf':'zu');}catch(e){}});
+['optPages','optHyph','optImg','optRep'].forEach(id=>$(id).addEventListener('change',render));
 
-$('copy').addEventListener('click',async()=>{
-  try{await navigator.clipboard.writeText(out.value);toast.textContent='Kopiert';}
-  catch(e){out.focus();out.select();toast.textContent='Markiert – jetzt kopieren';}
-  setTimeout(()=>toast.textContent='',2200);
+out.addEventListener('click',e=>{if(e.target.tagName==='IMG'){$('zimg').src=e.target.src;$('zoom').classList.add('on');}});
+$('zoom').addEventListener('click',()=>$('zoom').classList.remove('on'));
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('zoom').classList.remove('on');});
+
+out.addEventListener('change',e=>{
+  const c=e.target;if(!c.matches('.pick input'))return;
+  const f=figs[+c.dataset.p][+c.dataset.k];f.sel=c.checked;
+  c.closest('figure').classList.toggle('sel',c.checked);updCopy();
 });
-$('clear').addEventListener('click',()=>{raw=[];out.value='';note.textContent='';nameEl.textContent='Noch keine Datei';meta.textContent='Der Text erscheint hier und lässt sich auch direkt markieren.';bar.style.width='0';render();});
+$('selAll').addEventListener('click',()=>{visibleFigs().flat().forEach(f=>f.sel=true);render();});
+$('selNone').addEventListener('click',()=>{figs.flat().forEach(f=>f.sel=false);render();});
+
+function say(m){toast.textContent=m;clearTimeout(say.t);say.t=setTimeout(()=>toast.textContent='',2600);}
+
+function fallbackCopy(html,txt){
+  const d=document.createElement('div');
+  d.contentEditable='true';d.style.cssText='position:fixed;left:-9999px;top:0;opacity:0;';
+  if(html)d.innerHTML=html;else d.textContent=txt;
+  document.body.appendChild(d);
+  const r=document.createRange();r.selectNodeContents(d);const s=getSelection();s.removeAllRanges();s.addRange(r);
+  let ok=false;try{ok=document.execCommand('copy');}catch(_){}
+  s.removeAllRanges();d.remove();return ok;
+}
+
+$('copyT').addEventListener('click',async()=>{
+  const txt=textAll();
+  try{await navigator.clipboard.writeText(txt);say('Text kopiert');}
+  catch(e){say(fallbackCopy('',txt)?'Text kopiert':'Kopieren nicht möglich – Text bitte markieren');}
+});
+
+$('copyI').addEventListener('click',async()=>{
+  const pages=$('optPages').checked,hyph=$('optHyph').checked,v=visibleFigs();
+  const anySel=v.flat().some(f=>f.sel);
+  let html='',txt='',n=0;
+  raw.forEach((t,i)=>{
+    const x=hyph?t.replace(/(\p{L})-\n(\p{Ll})/gu,'$1$2'):t;
+    const fs=v[i].filter(f=>!anySel||f.sel);
+    if(pages){html+=`<p><b>— Seite ${i+1} —</b></p>`;txt+=`— Seite ${i+1} —\n`;}
+    if(x){html+=`<p>${esc(x).replace(/\n/g,'<br>')}</p>`;txt+=x+'\n';}
+    fs.forEach(f=>{n++;html+=`<p><img src="${f.u}" width="${Math.min(f.w,600)}" alt="Bild von Seite ${i+1}"></p>`;txt+=`[Bild von Seite ${i+1}]\n`;});
+    txt+='\n';
+  });
+  html=`<div>${html}</div>`;
+  const msg=`Text + ${n} Bild${n===1?'':'er'} kopiert`;
+  try{
+    await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([html],{type:'text/html'}),'text/plain':new Blob([txt],{type:'text/plain'})})]);
+    say(msg);
+  }catch(e){say(fallbackCopy(html,txt)?msg:'Kopieren nicht möglich – bitte Text und Bilder selbst markieren');}
+});
+$('clear').addEventListener('click',()=>{raw=[];figs=[];note.textContent='';nameEl.textContent='Noch keine Datei';meta.textContent='Der Text erscheint hier und lässt sich auch direkt markieren.';bar.style.width='0';render();});
 }
 </script>
 </body>
